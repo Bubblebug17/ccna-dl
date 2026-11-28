@@ -369,6 +369,12 @@ ${anim ? `<script>
     if (m) {
       return send(200, 'text/html', `<!doctype html><html><body><iframe src="/authoring-resources/ch${m[1]}.html" style="width:1000px;height:900px"></iframe></body></html>`);
     }
+    // reproductor xAPI (como CyberOps): /content/<curso>/<versión>/index.html?xAPILaunchKey=…
+    const x = path.match(/^\/xapi(\d+)\.html$/);
+    if (x) {
+      return send(200, 'text/html', `<!doctype html><html><body><main id="main-content"><h1>Curso xAPI</h1><iframe title="keycloak-session-iframe" src="about:blank" style="display:none"></iframe><iframe title="Course content" src="/content/cyberops/1.0/index.html?xAPILaunchKey=abc-123&xAPILaunchService=/adl/content/&ch=${x[1]}" style="width:1000px;height:900px;border:0"></iframe></main></body></html>`);
+    }
+    if (path === '/content/cyberops/1.0/index.html') return send(200, 'text/html', chapterHtml(url.searchParams.get('ch') || '1', url.searchParams));
     const c = path.match(/^\/authoring-resources\/ch(\d+)\.html$/);
     if (c) return send(200, 'text/html', chapterHtml(c[1], url.searchParams));
     if (path === '/css/style.css') {

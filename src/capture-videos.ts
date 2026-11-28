@@ -1,5 +1,6 @@
 import { rememberStream } from './stream-auth';
 import type { HTTPResponse, Page } from 'puppeteer';
+import { markContentFrame } from './content-frame';
 
 /**
  * Captura de vídeos para verlos sin conexión.
@@ -108,6 +109,7 @@ export async function captureVideos(page: Page, opts: CaptureOptions = {}): Prom
   // 1) localizar reproductores
   let count = 0;
   try {
+    await markContentFrame(page);
     count = await page.evaluate(listPlayers);
   } catch {
     return result;
@@ -165,7 +167,7 @@ export async function captureVideos(page: Page, opts: CaptureOptions = {}): Prom
 /** Marca cada reproductor sin procesar con data-ccna-vid y devuelve cuántos hay. */
 function listPlayers(): number {
   let doc: Document = document;
-  const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const f = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (f && f.contentDocument) doc = f.contentDocument;
@@ -196,7 +198,7 @@ function listPlayers(): number {
 async function activatePlayer(i: number, maxWait: number): Promise<PlayerInfo | null> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   let doc: Document = document;
-  const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const f = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (f && f.contentDocument) doc = f.contentDocument;
@@ -340,7 +342,7 @@ function buildStaticVideo(a: {
   tracks: TrackInfo[];
 }): boolean {
   let doc: Document = document;
-  const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const f = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (f && f.contentDocument) doc = f.contentDocument;

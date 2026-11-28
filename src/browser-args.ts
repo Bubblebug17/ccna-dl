@@ -47,3 +47,11 @@ export function chromeLaunchArgs(opts: { headful?: boolean; lowMemory?: boolean 
   }
   return args;
 }
+
+/** Divide CHROME_EXTRA_ARGS en flags (separados por espacios). */
+export function extraChromeArgs(v: string | undefined): string[] {
+  return String(v || '')
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith('--'));
+}

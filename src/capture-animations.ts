@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import { mkdir, rename, rm, stat, writeFile } from 'fs/promises';
 import { join } from 'path';
 import type { HTTPRequest, HTTPResponse, Page } from 'puppeteer';
+import { markContentFrame } from './content-frame';
 
 /**
  * Captura de animaciones interactivas (Adobe Animate / CreateJS, lottie, canvas con línea de tiempo…).
@@ -80,6 +81,7 @@ export async function captureAnimations(page: Page, opts: AnimationOptions): Pro
 
   let found: ComponentInfo[] = [];
   try {
+    await markContentFrame(page);
     found = await page.evaluate(listAnimations);
   } catch {
     return result;
@@ -239,7 +241,7 @@ type Recording = {
 /** Marca cada componente (canvas + botón play + control deslizante) con data-ccna-anim y lo describe. */
 function listAnimations(): ComponentInfo[] {
   let doc: Document = document;
-  const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const f = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (f && f.contentDocument) doc = f.contentDocument;
@@ -316,7 +318,7 @@ async function recordAnimation(i: number, maxMs: number): Promise<Recording> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const fail = (note: string): Recording => ({ ok: false, note, b64: '', size: 0, durationMs: 0, w: 0, h: 0, ov: {}, events: 0 });
   let doc: Document = document;
-  const fr = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const fr = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (fr && fr.contentDocument) doc = fr.contentDocument;
@@ -517,7 +519,7 @@ async function recordAnimation(i: number, maxMs: number): Promise<Recording> {
 /** Marca el componente con el vídeo grabado y su línea de tiempo (el script offline lo activa). */
 function attachAnimation(a: { i: number; src: string; tl: string; w: number; h: number }): boolean {
   let doc: Document = document;
-  const fr = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes('authoring-resources')) as
+  const fr = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as
     | HTMLIFrameElement
     | undefined;
   if (fr && fr.contentDocument) doc = fr.contentDocument;

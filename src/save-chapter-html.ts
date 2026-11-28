@@ -16,6 +16,7 @@ import { captureAnimations, AnimationCaptureResult, EMPTY_ANIMATIONS, ANIM_META,
 import { inlineLocalTracks } from './inline-vtt';
 import { filterPlausibleSubtopics, sectionOfChapter } from './subtopics';
 import sanitize = require('sanitize-filename');
+import { markContentFrame } from './content-frame';
 
 /** Subcarpeta del curso con los archivos de depuración (--debug-network, --debug-screenshot). */
 export const DEBUG_DIR = 'debug';
@@ -53,6 +54,7 @@ type ChapterData = {
 // Además recorre las pestañas (tabs-view) para guardar el panel de CADA pestaña
 // (en la web solo el panel activo existe en el DOM).
 async function serializeChapterData(page: Page, tabMinMs = 150): Promise<ChapterData> {
+  await markContentFrame(page);
   return page.evaluate(async (tabMinMs: number) => {
     const empty: ChapterData = {
       ok: false,
@@ -65,9 +67,7 @@ async function serializeChapterData(page: Page, tabMinMs = 150): Promise<Chapter
       tabs: { widgets: 0, tabs: 0, captured: 0, failed: 0 },
     };
 
-    const iframe = Array.from(document.querySelectorAll('iframe')).find((f) =>
-      (f.src || '').includes('authoring-resources')
-    ) as HTMLIFrameElement | undefined;
+    const iframe = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as HTMLIFrameElement | undefined;
     if (!iframe) return empty;
 
     let doc: Document | null = null;

@@ -3,6 +3,33 @@ import { Page } from 'puppeteer';
 import { delay } from './util/promise';
 import { waitForContentStable } from './content-probe';
 import { getWaitPolicy } from './wait-policy';
+import { markContentFrame } from './content-frame';
+
+/** Texto de la tarjeta que Netacad muestra cuando el instructor tiene bloqueado el módulo. */
+export const LOCKED_TEXT_RE = /contenido bloqueado|content locked|contenu verrouill|conteúdo bloqueado/i;
+
+/** El instructor tiene bloqueado el capítulo: no hay nada que descargar y reintentar no sirve. */
+export class ChapterLockedError extends Error {
+  constructor() {
+    super('capítulo bloqueado por el instructor en Netacad ("Contenido Bloqueado"); no se puede descargar hasta que lo desbloquee');
+    this.name = 'ChapterLockedError';
+  }
+}
+
+/** true si la vista del capítulo muestra la tarjeta "Contenido Bloqueado" en lugar del iframe de contenido. */
+export async function isChapterLocked(page: Page): Promise<boolean> {
+  const src = LOCKED_TEXT_RE.source;
+  return page
+    .evaluate((reSrc: string) => {
+      const re = new RegExp(reSrc, 'i');
+      const main =
+        document.querySelector('main#main-content') ||
+        document.querySelector('[class*="launchContainer"]') ||
+        document.body;
+      return !!main && re.test((main as HTMLElement).innerText || '');
+    }, src)
+    .catch(() => false);
+}
 
 export function isLaunchChapterUrl(url: string): boolean {
   return /\/launch\b/.test(url) && url.includes('view=');
@@ -89,7 +116,8 @@ async function waitForLaunchShell(page: Page, timeout = 60000): Promise<void> {
 }
 
 // El contenido del capítulo vive en un iframe same-origin
-// (www.netacad.com/authoring-resources/index.html) cuyo documento se
+// (www.netacad.com/authoring-resources/index.html, o /content/<curso>/…/index.html?xAPILaunchKey=…
+// en cursos como CyberOps; ver content-frame.ts) cuyo documento se
 // renderiza dentro de un Shadow DOM. Detectamos la carga midiendo el
 // scrollHeight real del documento del iframe, no su innerText.
 type LaunchContentProbe = {
@@ -102,6 +130,7 @@ type LaunchContentProbe = {
 };
 
 async function probeLaunchContent(page: Page): Promise<LaunchContentProbe> {
+  await markContentFrame(page);
   return page.evaluate(() => {
     const result: LaunchContentProbe = {
       crossOrigin: false,
@@ -113,12 +142,15 @@ async function probeLaunchContent(page: Page): Promise<LaunchContentProbe> {
     };
 
     const findContentIframe = (): HTMLIFrameElement | null => {
+      // marcado desde Node (markContentFrame): authoring-resources, /content/…?xAPILaunchKey=…, "Course content"
+      const marked = document.querySelector('iframe[data-ccna-content]') as HTMLIFrameElement | null;
+      if (marked) return marked;
       const frames = Array.from(document.querySelectorAll('iframe'));
       let best: HTMLIFrameElement | null = null;
       let bestArea = 0;
       for (const f of frames) {
         const src = f.src || '';
-        if (src.includes('auth.netacad') || src.includes('doubleclick')) continue;
+        if (src.includes('auth.netacad') || src.includes('doubleclick') || /keycloak|onetrust/i.test(f.title || '')) continue;
         const rect = f.getBoundingClientRect();
         const area = rect.width * rect.height;
         const isContent = src.includes('authoring-resources') || area > bestArea;
@@ -203,11 +235,10 @@ function isLaunchContentReady(probe: LaunchContentProbe): boolean {
 }
 
 export async function scrollLaunchContent(page: Page): Promise<void> {
+  await markContentFrame(page);
   await page
     .evaluate(async () => {
-      const iframe = Array.from(document.querySelectorAll('iframe')).find((f) =>
-        (f.src || '').includes('authoring-resources')
-      ) as HTMLIFrameElement | undefined;
+      const iframe = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as HTMLIFrameElement | undefined;
       if (!iframe || !iframe.contentWindow || !iframe.contentDocument) return;
       const win = iframe.contentWindow;
       const doc = iframe.contentDocument;
@@ -246,8 +277,17 @@ async function waitForLaunchChapterContent(page: Page): Promise<boolean> {
     return true;
   };
 
+  let lockedSeen = 0;
   while (Date.now() < deadline) {
     const probe = await probeLaunchContent(page);
+
+    // Módulo bloqueado por el instructor: tarjeta "Contenido Bloqueado" y ningún iframe de contenido.
+    // Se exige verla en 2 lecturas seguidas para no confundirla con un estado transitorio.
+    if (!isLaunchContentReady(probe) && (await isChapterLocked(page))) {
+      if (++lockedSeen >= 2) throw new ChapterLockedError();
+    } else {
+      lockedSeen = 0;
+    }
 
     if (probe.crossOrigin) {
       await delay(Math.max(4000, pol.minWaitMs));

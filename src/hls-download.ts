@@ -7,6 +7,7 @@ import { ffmpegBin } from './platform';
 import { FfmpegMissingError, ffmpegDownload } from './ffmpeg-download';
 import { mapPool } from './util/retry';
 import { sessionHeadersFor, streamSniff } from './stream-auth';
+import { pickContentFrameByUrl } from './content-frame';
 
 /**
  * Descarga de vídeos HLS con la sesión del navegador.
@@ -59,7 +60,7 @@ function pickFrame(page: Page, url: string): Frame | null {
     const want = streamSniff(url)?.frameUrl;
     return (
       (want && frames.find((f) => f.url() === want)) ||
-      frames.find((f) => f.url().includes('authoring-resources')) ||
+      pickContentFrameByUrl(page) ||
       page.mainFrame()
     );
   } catch {

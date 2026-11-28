@@ -1,6 +1,7 @@
 import type { Page } from 'puppeteer';
 import { delay } from './util/promise';
 import { getWaitPolicy } from './wait-policy';
+import { markContentFrame } from './content-frame';
 
 export type ContentInspection = {
   present: boolean;
@@ -23,6 +24,7 @@ export type ContentInspection = {
  * loaders visibles, imágenes pendientes, contenedores vacíos y tiempo sin mutaciones.
  */
 export async function inspectContent(page: Page): Promise<ContentInspection> {
+  await markContentFrame(page);
   return page.evaluate(() => {
     const out = {
       present: false,
@@ -35,9 +37,7 @@ export async function inspectContent(page: Page): Promise<ContentInspection> {
       empties: [] as string[],
       quietMs: 0,
     };
-    const f = Array.from(document.querySelectorAll('iframe')).find((x) =>
-      (x.src || '').includes('authoring-resources')
-    ) as HTMLIFrameElement | undefined;
+    const f = (document.querySelector('iframe[data-ccna-content]') || document.querySelector('iframe[src*="authoring-resources"]')) as HTMLIFrameElement | undefined;
     let d: Document | null = null;
     try {
       d = f?.contentDocument ?? null;

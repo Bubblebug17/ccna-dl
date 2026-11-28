@@ -27,6 +27,7 @@ import { urlToChapter as urlToChapterId } from './url-to-chapter-id';
 import { dedupeByFileId } from './chapter-ids';
 import { backoffMs, fmtDuration, mapPool } from './util/retry';
 import { delay } from './util/promise';
+import { ChapterLockedError } from './wait-for-chapter-content';
 import { createProgress } from './progress';
 import { failedSummary, isFontUrl, shortError, shortWarnings, stripUrl } from './warnings';
 import { isAuthFailure } from './hls-download';
@@ -380,6 +381,8 @@ export async function saveLaunchCourseSite(
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);
         res = null;
+        // Bloqueado por el instructor: reintentar no cambia nada
+        if (e instanceof ChapterLockedError) break;
         // Una pestaña extra que no comparte sesión: se retira y el capítulo vuelve a la cola (sin gastar intento)
         if (w.id > 0 && SESSION_RE.test(lastError) && w.done === 0) {
           if (!extraTabsDisabled) {

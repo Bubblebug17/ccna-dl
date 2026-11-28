@@ -21,7 +21,7 @@ import { delay } from './util/promise';
 import { waitUntil } from './util/retry';
 import { mkdir } from 'fs/promises';
 import * as inquirer from 'inquirer';
-import { waitForSpinners } from './wait-for-spinners';
+import { cleanCourseTitle } from './course-title';
 import {
   gotoChapter,
   isLaunchChapterUrl,
@@ -45,7 +45,7 @@ import {
   MEDIA_PATTERNS,
   TRACKER_PATTERNS,
 } from './block-resources';
-import { chromeLaunchArgs } from './browser-args';
+import { chromeLaunchArgs, extraChromeArgs } from './browser-args';
 import { DEFAULT_RECYCLE_EVERY, DEFAULT_TABS, planTabs } from './memory';
 import { DEFAULT_ASSET_OPTIONS } from './download-assets';
 import { DEBUG_DIR } from './save-chapter-html';
@@ -323,6 +323,8 @@ const cmd = command({
       args: [
         '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
         ...chromeLaunchArgs({ headful: args.debugHeadful, lowMemory: termux }),
+        // flags extra opcionales (p. ej. un proxy): CHROME_EXTRA_ARGS="--proxy-server=http://host:puerto --disable-quic"
+        ...extraChromeArgs(process.env.CHROME_EXTRA_ARGS),
       ],
     });
     // indicador de memoria: Node + árbol de procesos del Chrome de puppeteer, cada ~2 s
@@ -341,25 +343,35 @@ const cmd = command({
             waitUntil: 'networkidle2',
           });
           log.detail('Going to Netacad.com');
-          await waitForSpinners(sessionPage);
-          const LoginButton = await sessionPage.$('#netacad-login-button');
-
-          if (LoginButton) {
+          // La portada es una SPA: tras networkidle2 aún puede estar el cargador (.init-loader-wheel)
+          // mientras termina Keycloak (3p-cookies) y GraphQL. Se espera al botón visible o al perfil.
+          const homeState = await waitForHomeReady(sessionPage, 30_000);
+          if (homeState === 'logged-in') {
+            log.detail('Sesión ya iniciada');
+          } else if (homeState === 'login') {
             log.detail('Login Button Found');
             log.detail('Requesting Login Page');
-            await LoginButton.click();
-            // en cuanto aparece el formulario seguimos (máx. 3 s, igual que antes)
-            await waitUntil(async () => !!(await sessionPage.$('input[name="username"]')), 3000, 150);
+            await clickAndWaitForNav(sessionPage, '#netacad-login-button');
+            await sessionPage
+              .waitForSelector('input[name="username"]', { timeout: 20_000 })
+              .catch(() => undefined);
+            await login(sessionPage, user, password);
           } else {
             throw 'No Login Button Found';
           }
-
-          await login(sessionPage, user, password);
-          const profileEl = await sessionPage.$('.headerProfileName--cqryb');
-          const studentName = profileEl
-            ? await profileEl.evaluate((el) => el.textContent?.trim() ?? '')
-            : null;
-          log.step('Estudiante: ' + studentName);
+          // el nombre se pinta un poco después que el contenedor: se espera hasta 5 s a que tenga texto
+          const studentName = await sessionPage
+            .waitForFunction(
+              () => {
+                const el = document.querySelector('.headerProfileName--cqryb') as HTMLElement | null;
+                const t = el ? (el.innerText || el.textContent || '').trim() : '';
+                return t || false;
+              },
+              { timeout: 5000 }
+            )
+            .then((h) => h.jsonValue() as Promise<string>)
+            .catch(() => '');
+          if (studentName) log.step('Estudiante: ' + studentName);
           log.detail('Going to Course Page');
           log.detail(url);
           await sessionPage.goto(url, { waitUntil: 'networkidle2' });
@@ -585,6 +597,81 @@ async function dismissCookieBanner(page: Page): Promise<void> {
   }
 }
 
+const isContextGone = (e: unknown) =>
+  /Execution context was destroyed|Cannot find context|Target closed|detached Frame|Session closed/i.test(String((e as Error)?.message ?? e));
+
+/** Espera a la portada: botón de login visible ('login'), perfil ('logged-in') o nada ('none'). */
+async function waitForHomeReady(page: Page, timeoutMs: number): Promise<'login' | 'logged-in' | 'none'> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const state = await page.evaluate(() => {
+        if (document.querySelector('.headerProfileName--cqryb')) return 'logged-in';
+        const b = document.querySelector('#netacad-login-button') as HTMLElement | null;
+        if (b) {
+          const r = b.getBoundingClientRect();
+          const st = getComputedStyle(b);
+          if (r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none') return 'login';
+        }
+        return 'none';
+      });
+      if (state !== 'none') return state as 'login' | 'logged-in';
+    } catch (e) {
+      if (!isContextGone(e)) throw e;
+    }
+    await delay(250);
+  }
+  return 'none';
+}
+
+/** Pulsa `selector` esperando la navegación que provoca (sin perderla ni fallar si no llega).
+ * La SPA de Netacad re-renderiza la cabecera mientras termina de cargar: el botón puede quedar
+ * desconectado o tapado justo al pulsarlo ("Node is either not clickable…"). Se reintenta con un
+ * elemento recién buscado y, si hace falta, con un click() del DOM. */
+async function clickAndWaitForNav(page: Page, selector: string): Promise<void> {
+  const left = () => {
+    try {
+      return new URL(page.url()).hostname.includes('auth.netacad');
+    } catch {
+      return false;
+    }
+  };
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt > 0) await delay(1000);
+    if (left()) return;
+    const nav = page
+      .waitForNavigation({ waitUntil: 'networkidle2', timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    let clicked = false;
+    try {
+      const el = await page.waitForSelector(selector, { visible: true, timeout: 5000 });
+      if (el) {
+        await el.click();
+        clicked = true;
+      }
+    } catch (e) {
+      lastErr = e;
+      if (!isContextGone(e) && !/not clickable|not an Element|detached|Waiting for selector/i.test(String(e))) throw e;
+    }
+    if (!clicked) {
+      clicked = await page
+        .evaluate((sel: string) => {
+          const b = document.querySelector(sel) as HTMLElement | null;
+          if (!b) return false;
+          b.click();
+          return true;
+        }, selector)
+        .catch(() => false);
+    }
+    if (!clicked) continue;
+    if ((await nav) || left()) return;
+  }
+  if (left()) return;
+  throw lastErr instanceof Error ? lastErr : `No se pudo pulsar ${selector}`;
+}
+
 async function getCourseTitle(page: Page): Promise<string> {
   const selectors = [
     'h1[class*="courseTitle"]',
@@ -597,9 +684,18 @@ async function getCourseTitle(page: Page): Promise<string> {
   // El topbar puede tardar en renderizar; reintentamos unos segundos.
   for (let attempt = 0; attempt < 15; attempt++) {
     for (const selector of selectors) {
-      const title = await page
-        .$eval(selector, (el) => el.textContent?.trim() ?? '')
+      const raw = await page
+        .$eval(selector, (el) => {
+          // el h1 lleva dentro la insignia de versión ("Ver.1.0") sin espacio: se toma solo el texto propio
+          const own = Array.from(el.childNodes)
+            .filter((n) => n.nodeType === 3)
+            .map((n) => n.textContent || '')
+            .join(' ')
+            .trim();
+          return own || (el as HTMLElement).innerText || el.textContent || '';
+        })
         .catch(() => '');
+      const title = cleanCourseTitle(raw);
       if (title && title.length > 1) return title;
     }
     await delay(1000);
