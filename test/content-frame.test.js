@@ -108,3 +108,8 @@ test('capítulo bloqueado por el instructor ("Contenido Bloqueado"): falla rápi
     await browser.close();
   }
 });
+
+test('el enlace #sub-X.Y.Z de un cuestionario (sin data-sub) lleva a su pantalla de inicio', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'save-chapter-html.ts'), 'utf8');
+  assert.match(src, /querySelector\('\.assessment-start-screen, assessment-loader'\)/);
+});

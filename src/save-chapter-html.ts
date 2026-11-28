@@ -782,6 +782,12 @@ function buildStandaloneHtml(data: ChapterData, format: number = CHAPTER_FORMAT,
       var t = roots[i].querySelector('[data-sub="' + num + '"]');
       if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     }
+    // Cuestionario del módulo (p. ej. 1.4.2 "El concurso de peligro"): no se marca como subtema
+    // (data-sub), pero el índice lo enlaza; se lleva a su pantalla de inicio en vez de quedarse arriba.
+    for (var j = 0; j < roots.length; j++) {
+      var q = roots[j].querySelector('.assessment-start-screen, assessment-loader');
+      if (q) { q.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    }
   }
 
   // Pestañas (tabs-view): en la web solo existía el panel activo; el descargador
